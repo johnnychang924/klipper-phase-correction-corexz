@@ -748,6 +748,38 @@ PHASE_CORRECTION_VERIFY MOVES=1
 Status: the solution was checked on a simulated machine; the first run on
 a printer is still to come. Please report your results (README, FAQ).
 
+#### CoreXZ (Voron Switchwire)
+
+**Experimental: checked offline only, no printer has run it yet.**
+
+`stepper_x` (x+z) and `stepper_z` (x−z) both turn in an X move, at the same
+speed. What their errors have in common shakes the toolhead in X, the
+difference in Z; the joint calibration reads both. The Y motor turns alone.
+
+```ini
+[phase_correction]
+steppers: stepper_x, stepper_y, stepper_z
+accel_chip_stepper_x: adxl345 toolhead
+accel_chip_stepper_z: adxl345 toolhead
+accel_chip_stepper_y: adxl345 bed       # the Y motor moves the bed
+```
+
+```gcode
+G28
+PHASE_CORRECTION_CALIBRATE JOINT=1 POSITIONS=2
+PHASE_CORRECTION_VERIFY MOVES=1 Z_HEIGHT=20
+PHASE_CORRECTION_VERIFY MOVES=1 Z_HEIGHT=20.1
+PHASE_CORRECTION_VERIFY MOVES=1 Z_HEIGHT=20.2
+```
+
+* The angle between the two motors changes with the height: a full cycle
+  every half electrical period (0.4 mm of Z at a 0.8 mm period). The second
+  position is therefore 0.13 mm higher, not further along Y. Keep
+  `POSITIONS=2`: with one height the correction can fit that height only.
+* Verify at a few heights within 0.4 mm, as above. Good at one height and
+  bad at another means that the split between the two motors is wrong.
+* Without a bed accelerometer list `stepper_x, stepper_z` only.
+
 ## PHASE_CORRECTION_VERIFY
 
 ```

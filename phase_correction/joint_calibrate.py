@@ -6,7 +6,8 @@
 #           AWD partners of that belt turn with it)
 #   axes  - along X and along Y (on CoreXY both belts turn, in the same or
 #           the opposite sense), optionally at a second position of the
-#           other axis that shifts the phase between the motors
+#           other axis (CoreXZ: of Z) that shifts the phase between the
+#           motors
 # Every turning motor is probed on its own while the others hold their
 # corrections; all three accelerometer axes are read.  The solution is
 # measured before it is kept, per speed and harmonic.
@@ -82,7 +83,9 @@ def plan_moves(r, kinds, positions, hs):
     angle), turning [(stepper, sense)], center, diag}].
       diag: along each motor's own direction, for motors that turn alone
       axes: X and Y (all motors that turn with them), at POSITIONS=2 also
-            at a second position that shifts the phase between them
+            at a second position that shifts the phase between them:
+            along the other axis, or in Z where that changes nothing
+            (CoreXZ: x + z and x - z turn in an X move)
     A move whose motors would not all run at the same speed is left out
     (e.g. the diagonals of a four-motor hybrid CoreXY: one X motor at
     twice the speed of the Y pair)."""
@@ -109,9 +112,9 @@ def plan_moves(r, kinds, positions, hs):
                         and s not in r.names)
         if others:
             # a motor outside this calibration would move unmodelled
-            r.info("joint: %s left out (%s turn%s too; list every XY "
-                   "motor in [phase_correction] steppers and calibrate "
-                   "without STEPPER=)" % (
+            r.info("joint: %s left out (%s turn%s too; list every motor "
+                   "that turns in X or Y moves in [phase_correction] "
+                   "steppers and calibrate without STEPPER=)" % (
                        name, ", ".join(others),
                        "s" if len(others) == 1 else ""))
             continue
@@ -145,14 +148,22 @@ def plan_moves(r, kinds, positions, hs):
         if positions > 1 and name in ("X", "Y") and len(turning) > 1:
             c2 = centers[0].copy()
             i = 1 if name == "X" else 0
-            c2[i] += second_offset(rows, sense, i, base.period, hs) or 0.0
+            shift = second_offset(rows, sense, i, base.period, hs)
+            if shift is None:
+                dz = second_offset(rows, sense, 2, base.period, hs)
+                if dz is not None:
+                    i, shift = 2, dz
+            c2[i] += shift or 0.0
             lo, hi = base.limits or r.limits
-            margin = r.cfg["margin"]
+            # calibration_margin is for X and Y
+            margin = r.cfg["margin"] if i < 2 else 0.0
             if lo[i] + margin <= c2[i] <= hi[i] - margin:
                 centers.append(c2)
             else:
                 r.info("joint: %s second position left out (outside "
-                       "the axis limits minus calibration_margin)" % name)
+                       "the axis limits%s)" % (
+                           name, " minus calibration_margin" if i < 2
+                           else ""))
         for i, c in enumerate(centers):
             out.append({"name": name + (" @2" if i else ""), "m": m,
                         "turning": sense, "center": c,

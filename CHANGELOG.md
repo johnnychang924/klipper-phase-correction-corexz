@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+* **CoreXZ (Voron Switchwire), experimental, not yet run on a printer:**
+  `JOINT=1` and `VERIFY MOVES=1` accept the X and Z motors, which turn
+  together in X moves. The second position of the joint calibration is
+  0.13 mm higher there (0.8 mm period), because only Z changes the angle
+  between them.
+
 ## 0.16.1 (2026-12-18)
 
 * **Clearer console messages:** messages start with `info:` (nothing to

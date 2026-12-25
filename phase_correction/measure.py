@@ -57,6 +57,7 @@ WINDOW_BELOW_HZ = 45.0
 CS_POLL = 0.025       # s between DRV_STATUS reads while a cruise runs
 MODE_POLL = 0.25      # s between reads when only the chopper mode is read
                       # (no CoolStep possible: the current cannot change)
+Z_SPEED = 10.0        # mm/s to the measuring height
 PREFLIGHT_S = 0.4     # s of accelerometer data read before a measurement
 PREFLIGHT_MIN_RATE = 400.0   # samples/s below which the data is unusable
 
@@ -227,6 +228,11 @@ class NotAlone(ValueError):
     hybrid CoreXY): only joint moves can measure it."""
 
 
+class MovesZ(NotAlone):
+    """The motor alone would move Z (CoreXZ: x + z, x - z).  An X move
+    turns it together with its partner: joint moves measure it."""
+
+
 def motor_vector(kin, name, center, members=None):
     """Toolhead displacement (x, y, z) per 1 mm of motor 'name' with all
     other motion steppers fixed.  Generic for linear kinematics: solved
@@ -272,8 +278,7 @@ def motor_vector(kin, name, center, members=None):
         raise NotAlone("%s cannot move on its own with this kinematics"
                        % name)
     if abs(u[2]) > 1e-6:
-        raise ValueError("%s moves Z (CoreXZ-like); only motors moving in "
-                         "the XY plane can be calibrated" % name)
+        raise MovesZ("%s moves Z when it turns alone (CoreXZ-like)" % name)
     return u
 
 
@@ -851,6 +856,15 @@ class Runner:
             try:
                 return motor_vector(kin, name, self.center, members), None
             except ValueError as e:
+                if isinstance(e, MovesZ):
+                    raise self.gcmd.error(
+                        "%s. On a CoreXZ printer the X and Z motors are "
+                        "measured together in X moves: list both in "
+                        "[phase_correction] steppers, calibrate with "
+                        "PHASE_CORRECTION_CALIBRATE JOINT=1 POSITIONS=2, "
+                        "verify with PHASE_CORRECTION_VERIFY MOVES=1. A "
+                        "motor that only moves Z cannot be calibrated: "
+                        "leave it out of steppers" % e)
                 if isinstance(e, NotAlone):
                     raise self.gcmd.error(
                         "%s. On this machine motors only turn together "
@@ -965,7 +979,8 @@ class Runner:
     def begin(self):
         self.travel_accel = min(5000.0, self.machine_accel)
         self.toolhead.set_max_velocities(None, self.travel_accel, None, 0.0)
-        self.toolhead.manual_move([None, None, self.z], 10.0)
+        self.toolhead.manual_move([None, None, self.z], Z_SPEED)
+        self.at_z = float(self.z)
         if self.idex is None:
             self.toolhead.manual_move([float(self.center[0]),
                                        float(self.center[1]), None],
@@ -1064,6 +1079,11 @@ class Runner:
         if unseeded and unseeded & set(m.members):
             # a rewritten table: pass MSCNT 0 inside this stroke first
             self.reseed(m, s0, sgn, min(delta, CROSS_PERIODS * m.period))
+        # a joint move's second position on a CoreXZ is a shift in Z
+        at_z = getattr(self, "at_z", None)
+        if at_z is not None and abs(float(self.center[2]) - at_z) > 1e-6:
+            th.manual_move([None, None, float(self.center[2])], Z_SPEED)
+            self.at_z = float(self.center[2])
         # no travel when the toolhead is already there (the previous stroke
         # ended at this start: + and - points measured in turn)
         th.manual_move([float(s0[0]), float(s0[1]), None], self.travel_speed)
