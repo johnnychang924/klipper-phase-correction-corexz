@@ -750,7 +750,8 @@ a printer is still to come. Please report your results (README, FAQ).
 
 #### CoreXZ (Voron Switchwire)
 
-**Experimental: checked offline only, no printer has run it yet.**
+**Experimental: first run on one Switchwire (TMC2240), so far verified at
+40 mm/s only: motor vibration −77 to −81 % in X moves at three heights.**
 
 `stepper_x` (x+z) and `stepper_z` (x−z) both turn in an X move, at the same
 speed. What their errors have in common shakes the toolhead in X, the
@@ -768,7 +769,7 @@ accel_chip_stepper_y: adxl345 bed       # the Y motor moves the bed
 G28
 PHASE_CORRECTION_CALIBRATE JOINT=1 POSITIONS=2
 PHASE_CORRECTION_VERIFY MOVES=1 Z_HEIGHT=20
-PHASE_CORRECTION_VERIFY MOVES=1 Z_HEIGHT=20.1
+PHASE_CORRECTION_VERIFY MOVES=1 Z_HEIGHT=20.05
 PHASE_CORRECTION_VERIFY MOVES=1 Z_HEIGHT=20.2
 ```
 
@@ -778,6 +779,10 @@ PHASE_CORRECTION_VERIFY MOVES=1 Z_HEIGHT=20.2
   `POSITIONS=2`: with one height the correction can fit that height only.
 * Verify at a few heights within 0.4 mm, as above. Good at one height and
   bad at another means that the split between the two motors is wrong.
+  Harmonic H repeats every 0.4/H mm (H4: 0.1 mm), so heights 0.1 mm apart
+  are all the same to H4; 20.05 is its opposite angle.
+* X/Z and Y never turn in the same move, so the calibration accepts or
+  rejects their corrections separately.
 * Without a bed accelerometer list `stepper_x, stepper_z` only.
 
 ## PHASE_CORRECTION_VERIFY

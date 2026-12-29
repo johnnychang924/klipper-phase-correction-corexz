@@ -10,7 +10,8 @@
 #           motors
 # Every turning motor is probed on its own while the others hold their
 # corrections; all three accelerometer axes are read.  The solution is
-# measured before it is kept, per speed and harmonic.
+# measured before it is kept, per speed and harmonic, and separately for
+# motors that no move ties together (units_of: CoreXZ X + Z, and Y).
 #
 # Same motion primitives and limits as the standard calibration (plan,
 # cruise around the calibration centre, the machine's velocity and accel
@@ -75,6 +76,34 @@ def second_offset(rows, sense, axis, period, hs):
         if score > best + 1e-9:
             best, out = score, d
     return out
+
+
+def units_of(tests):
+    """[[stepper, ...]]: the motors that some moves of 'tests' tie
+    together.  Motors of different units never turn in the same move
+    (CoreXZ: X + Z, and Y), so each unit's result is judged on its own
+    moves.  On CoreXY everything is one unit."""
+    out = []
+    for t in tests:
+        new = [s for s, _ in t["turning"]]
+        rest = []
+        for u in out:
+            if any(s in u for s in new):
+                new = u + [s for s in new if s not in u]
+            else:
+                rest.append(u)
+        out = rest + [new]
+    return sorted(sorted(u) for u in out)
+
+
+def unit_of_test(units, t):
+    """Index in units_of() of the motors that turn in move t."""
+    return next(i for i, u in enumerate(units) if t["turning"][0][0] in u)
+
+
+def unit_label(units, i):
+    """" [stepper_x+stepper_z]", "" where there is only one unit."""
+    return " [%s]" % "+".join(units[i]) if len(units) > 1 else ""
 
 
 def plan_moves(r, kinds, positions, hs):
@@ -297,8 +326,10 @@ class JointCalibration(Calibration):
         use = [t for t in tests if t["name"] in plans]
         if not use:
             return {}, report
+        units = units_of(use)
+        pairs = [(h, i) for i in range(len(units)) for h in hs]
         best = dict(current)
-        gains = {}
+        gains = {}              # {(h, unit's motors): [before, kept]}
         for it in range(self.iterations):
             fits = {h: [] for h in hs}
             noise = []
@@ -328,10 +359,11 @@ class JointCalibration(Calibration):
             # measure the candidate on every move and direction, against
             # the state held during the probes (no correction, or the
             # previous iteration's result)
-            before = {h: 0.0 for h in hs}
-            after = {h: 0.0 for h in hs}
-            worse = {h: [] for h in hs}
+            before = {p: 0.0 for p in pairs}
+            after = {p: 0.0 for p in pairs}
+            worse = {p: [] for p in pairs}
             for t in use:
+                ui = unit_of_test(units, t)
                 for sgn in (1, -1):
                     keys = {s: self.key(s, sense, sgn)
                             for s, sense in t["turning"]}
@@ -347,10 +379,10 @@ class JointCalibration(Calibration):
                                             v, per)
                         a = displacement_um(np.linalg.norm(z[h]), h, v, per)
                         n_um = displacement_um(nz * 3 ** 0.5, h, v, per)
-                        before[h] += b * b
-                        after[h] += a * a
+                        before[(h, ui)] += b * b
+                        after[(h, ui)] += a * a
                         if a > WORSE_RATIO * b + WORSE_NOISE * n_um:
-                            worse[h].append("%s%s" % (
+                            worse[(h, ui)].append("%s%s" % (
                                 t["name"], "+" if sgn > 0 else "-"))
                         report.append({
                             "speed": v, "iteration": it + 1,
@@ -361,25 +393,28 @@ class JointCalibration(Calibration):
                             "noise": nz, "noise_um": n_um,
                             "fit_rms": f["rms"]})
             parts = []
-            for h in hs:
-                b, a = math.sqrt(before[h]), math.sqrt(after[h])
-                ok = a < (1.0 - MIN_GAIN) * b and not worse[h]
+            for h, ui in pairs:
+                p, unit = (h, ui), units[ui]
+                g = (h, tuple(unit))
+                b, a = math.sqrt(before[p]), math.sqrt(after[p])
+                ok = a < (1.0 - MIN_GAIN) * b and not worse[p]
                 if it == 0:
-                    gains[h] = [b, b]     # [no correction, kept state]
+                    gains[g] = [b, b]     # [no correction, kept state]
                 if ok:
-                    gains[h][1] = a
-                parts.append("H%d %.2f->%.2f%s" % (
-                    h, b, a, "" if ok else "(kept: worse on %s)"
-                    % ", ".join(worse[h]) if worse[h] else
+                    gains[g][1] = a
+                parts.append("H%d%s %.2f->%.2f%s" % (
+                    h, unit_label(units, ui), b, a,
+                    "" if ok else "(kept: worse on %s)"
+                    % ", ".join(worse[p]) if worse[p] else
                     "(kept: less than %.0f %% better)" % (100 * MIN_GAIN)))
                 if ok:
                     for (k, hh), c in new.items():
-                        if hh == h:
+                        if hh == h and k[0] in unit:
                             best[(k, h)] = c
-                if weak[h]:
+                wk = [k for k in weak[h] if k[0] in unit]
+                if wk:
                     parts[-1] += "(weak %s)" % ",".join(
-                        "%s%s" % (k[0], "+" if k[1] else "-")
-                        for k in weak[h])
+                        "%s%s" % (k[0], "+" if k[1] else "-") for k in wk)
             self.info("joint [%d/%d] %.0f mm/s iteration %d: %s um (rss "
                       "over %d moves x 2 directions)" % (
                           i_speed, n_speeds, v, it + 1, ", ".join(parts),
@@ -421,10 +456,11 @@ class JointCalibration(Calibration):
         """Points with a weak gain against the table without them, measured
         back to back; a point that the interpolation matches is dropped."""
         for v in speeds:
-            weak = [h for h, (b, a) in sorted(self.gains.get(v, {}).items())
+            weak = [g for g, (b, a) in sorted(self.gains.get(v, {}).items())
                     if a < b and a > (1.0 - INTERP_CHECK_GAIN) * b
-                    and any(vv == v and hh == h and c != 0j
-                            for (vv, _, hh), c in current.items())]
+                    and any(vv == v and hh == g[0] and k[0] in g[1]
+                            and c != 0j
+                            for (vv, k, hh), c in current.items())]
             if not weak:
                 continue
             plans = {}
@@ -435,17 +471,23 @@ class JointCalibration(Calibration):
             use = [t for t in tests if t["name"] in plans]
             if not use:
                 continue
+            units = units_of(use)
             point = {(k, h): c for (vv, k, h), c in current.items()
                      if vv == v}
             alt = dict(point)
-            for h in weak:
+            for g in weak:
                 for k, c in self.interp_values(current, speeds, v,
-                                               h).items():
-                    alt[(k, h)] = c
-            rss = {"point": {h: 0.0 for h in weak},
-                   "interp": {h: 0.0 for h in weak}}
-            worse = {h: [] for h in weak}
+                                               g[0]).items():
+                    if k[0] in g[1]:
+                        alt[(k, g[0])] = c
+            rss = {"point": {g: 0.0 for g in weak},
+                   "interp": {g: 0.0 for g in weak}}
+            worse = {g: [] for g in weak}
             for t in use:
+                unit = tuple(units[unit_of_test(units, t)])
+                whs = [h for h, u in weak if u == unit]
+                if not whs:
+                    continue        # nothing in question on this move
                 for sgn in (1, -1):
                     self.progress(t["m"].name, v, sgn, test=t["name"],
                                   check="interpolation")
@@ -457,33 +499,37 @@ class JointCalibration(Calibration):
                         cs = {s: {h: sol.get((k, h), 0j) for h in self.hs}
                               for s, k in keys.items()}
                         z, nz = self.one_run(t, v, sgn, plans[t["name"]],
-                                             cs, weak, kind="interp_check")
+                                             cs, whs, kind="interp_check")
                         res[arm] = {h: displacement_um(
-                            np.linalg.norm(z[h]), h, v, per) for h in weak}
+                            np.linalg.norm(z[h]), h, v, per) for h in whs}
                     n_um = {h: displacement_um(nz * 3 ** 0.5, h, v, per)
-                            for h in weak}
-                    for h in weak:
+                            for h in whs}
+                    for h in whs:
+                        g = (h, unit)
                         a, b = res["interp"][h], res["point"][h]
-                        rss["point"][h] += b * b
-                        rss["interp"][h] += a * a
+                        rss["point"][g] += b * b
+                        rss["interp"][g] += a * a
                         if a > WORSE_RATIO * b + WORSE_NOISE * n_um[h]:
-                            worse[h].append("%s%s" % (
+                            worse[g].append("%s%s" % (
                                 t["name"], "+" if sgn > 0 else "-"))
                         rows.append({
                             "speed": v, "test": t["name"], "dir": sgn, "h": h,
                             "point_um": b, "interp_um": a,
                             "noise_um": n_um[h]})
             parts = []
-            for h in weak:
-                b = math.sqrt(rss["point"][h])
-                a = math.sqrt(rss["interp"][h])
-                drop = a <= b and not worse[h]
+            for g in weak:
+                h, unit = g
+                b = math.sqrt(rss["point"][g])
+                a = math.sqrt(rss["interp"][g])
+                drop = a <= b and not worse[g]
                 if drop:
                     for kk in [kk for kk in current
-                               if kk[0] == v and kk[2] == h]:
+                               if kk[0] == v and kk[2] == h
+                               and kk[1][0] in unit]:
                         del current[kk]
-                parts.append("H%d point %.2f, interpolated %.2f -> %s" % (
-                    h, b, a, "point dropped" if drop else "point kept"))
+                parts.append("H%d%s point %.2f, interpolated %.2f -> %s" % (
+                    h, unit_label(units, units.index(list(unit))), b, a,
+                    "point dropped" if drop else "point kept"))
             self.info("joint %.0f mm/s interpolation check: %s um"
                       % (v, ", ".join(parts)))
 

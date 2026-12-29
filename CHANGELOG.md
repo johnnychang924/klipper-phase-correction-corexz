@@ -2,11 +2,14 @@
 
 ## Unreleased
 
-* **CoreXZ (Voron Switchwire), experimental, not yet run on a printer:**
+* **CoreXZ (Voron Switchwire), experimental, first run on one printer (40 mm/s only):**
   `JOINT=1` and `VERIFY MOVES=1` accept the X and Z motors, which turn
   together in X moves. The second position of the joint calibration is
   0.13 mm higher there (0.8 mm period), because only Z changes the angle
   between them.
+* **Joint calibration:** motors that never turn in the same move (CoreXZ:
+  X + Z, and Y) are judged separately. A speed and harmonic that got worse
+  on Y no longer throws away the improvement on X. CoreXY: no change.
 
 ## 0.16.1 (2026-12-18)
 

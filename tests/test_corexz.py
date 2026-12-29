@@ -212,5 +212,89 @@ class Solution(unittest.TestCase):
         self.assertGreater(np.median(one), 2.0 * np.median(two))
 
 
+@unittest.skipIf(np is None, "numpy needed")
+class SeparateUnits(unittest.TestCase):
+    """X + Z and Y never turn in the same move: one unit's failure must
+    not cost the other its result (first run on a Switchwire: H2 at
+    100 mm/s, X moves -55..-70 %, thrown away because of Y-)."""
+    PAIR = ("stepper_x", "stepper_z")
+
+    def setUp(self):
+        r = joint_runner()
+        r.check_ready()
+        self.tests = r.plan_tests()
+
+    def test_units(self):
+        self.assertEqual(jc.units_of(self.tests),
+                         [["stepper_x", "stepper_z"], ["stepper_y"]])
+
+        def moves(*turning):
+            return [{"turning": [(s, 1) for s in t]} for t in turning]
+        # CoreXY: X and Y moves tie A and B, whatever the order
+        for t in (("a", "ab"), ("a", "b", "ab"), ("ab", "b")):
+            self.assertEqual(jc.units_of(moves(*t)), [["a", "b"]])
+
+    def run_speed(self, bad):
+        """at_speed() where the check runs of the 'bad' motors' moves read
+        three times the uncorrected vibration."""
+        err = {(s, d, h): cmath.rect(0.006 / h, 0.7 * h + d + len(s) * ord(
+            s[-1])) for s in NAMES for d in (0, 1) for h in tj.HS}
+        gain = {"stepper_x": np.array([40, 1, 8], complex),
+                "stepper_z": np.array([42, -1, -9], complex),
+                "stepper_y": np.array([1, 40, 2], complex)}
+
+        def one_run(t, v, sgn, delta, cs, hs, bare=False, kind=None):
+            z = t["center"][2]
+            out = {}
+            for h in tj.HS:
+                a = np.zeros(3, dtype=complex)
+                for s, _ in t["turning"]:
+                    ph = 0.0 if s != "stepper_z" else 1.0 - 4 * math.pi \
+                        / PERIOD * z
+                    e = err[(s, int(sgn > 0), h)]
+                    c = cs.get(s, {}).get(h, 0j)
+                    if kind == "check" and s in bad:
+                        e, c = 3 * e, 0j
+                    a = a + gain[s] * cmath.exp(1j * h * ph) * (e + c)
+                out[h] = a
+            return out, 1e-5
+        cal = tj.make(None, [[s] for s in NAMES], {})
+        cal.one_run = one_run
+        sol, _ = cal.at_speed(100.0, self.tests, {}, 1, 1)
+        got = set(k[0] for (k, h), c in sol.items() if abs(c) > 1e-9)
+        return got, cal
+
+    def test_each_unit_on_its_own(self):
+        self.assertEqual(self.run_speed(())[0], set(NAMES))
+        got, cal = self.run_speed(("stepper_y",))
+        self.assertEqual(got, set(self.PAIR))
+        self.assertIn("[stepper_y]", cal.lines[-1])
+        self.assertIn("worse on diag stepper_y", cal.lines[-1])
+        g = cal.gains[100.0]
+        self.assertLess(g[(2, self.PAIR)][1], g[(2, self.PAIR)][0])
+        self.assertEqual(*g[(2, ("stepper_y",))])
+        self.assertEqual(self.run_speed(self.PAIR)[0], {"stepper_y"})
+
+    def test_interpolation_check_only_its_own_moves(self):
+        cal = tj.make(None, [[s] for s in NAMES], {})
+        cal.hs, cal.model = [2], "table"
+        cal.hold_rules = lambda n: ()
+        ran = []
+
+        def one_run(t, v, sgn, delta, cs, hs, bare=False, kind=None):
+            ran.append(t["name"])
+            return {h: np.ones(3, dtype=complex) for h in hs}, 1e-6
+        cal.one_run = one_run
+        current = {(v, (s, d), 2): 0.001 + 0j for v in (10.0, 20.0, 30.0)
+                   for s in NAMES for d in (0, 1)}
+        cal.gains = {20.0: {(2, self.PAIR): [1.0, 0.2],
+                            (2, ("stepper_y",)): [1.0, 0.6]}}
+        cal.interp_check(self.tests, [10.0, 20.0, 30.0], current, [])
+        self.assertEqual(set(ran), {"diag stepper_y"})
+        # as good without it: Y's point goes, X + Z keep theirs
+        self.assertEqual(set(k[1][0] for k in current if k[0] == 20.0),
+                         set(self.PAIR))
+
+
 if __name__ == "__main__":
     unittest.main()

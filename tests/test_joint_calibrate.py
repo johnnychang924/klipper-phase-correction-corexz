@@ -142,7 +142,7 @@ class InterpCheck(unittest.TestCase):
                    (20.0, self.K, 2): -point_scale * err(20.0),
                    (30.0, self.K, 2): -err(30.0)}
         # the sign key for dir -1 (another table) stays uncorrected
-        cal.gains = {20.0: {2: [1.0, 0.5]}}
+        cal.gains = {20.0: {(2, ("stepper_x",)): [1.0, 0.5]}}
         rows = []
         cal.interp_check(tests, speeds, current, rows)
         return current, rows, cal.lines
