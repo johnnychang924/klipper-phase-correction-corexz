@@ -23,6 +23,7 @@
   <a href="#how-it-works">How it works</a> •
   <a href="#will-it-work-on-my-printer">Compatibility</a> •
   <a href="#quick-start">Quick start</a> •
+  <a href="#corexz-voron-switchwire">CoreXZ</a> •
   <a href="#help-test-it">Help test it</a> •
   <a href="#faq">FAQ</a> •
   <a href="#documentation">Docs</a>
@@ -165,7 +166,7 @@ each one.
 |---|---|---|
 | Firmware | Kalico v2026.11+ or Klipper v0.14+ | Kalico and Klipper **tested** on printers |
 | X/Y drivers | Trinamic with SPI or UART register access | TMC5160 **tested**; TMC2209 and TMC2240 tested by users; TMC2130/2160/5262/2208/2224/2225/2660 expected to work |
-| Kinematics | cartesian, CoreXY, hybrid CoreXY | CoreXY and hybrid CoreXY IDEX (with AWD) **tested**; cartesian expected to work; CoreXZ (Voron Switchwire) **experimental, first run on one printer** |
+| Kinematics | cartesian, CoreXY, hybrid CoreXY | CoreXY and hybrid CoreXY IDEX (with AWD) **tested**; cartesian expected to work; [CoreXZ (Voron Switchwire)](#corexz-voron-switchwire) **experimental, tested on one printer** |
 | Accelerometer | anything that works with `SHAPER_CALIBRATE` | ADXL345 **tested**; LIS2DW, MPU-xxxx, Beacon expected to work |
 
 **Not possible:** drivers without register access (A4988, DRV8825, external drivers wired
@@ -234,6 +235,87 @@ remove the `[phase_correction]` section and the printer is stock again.
 the printer is idle (press refresh first; it looks by itself only every few weeks). The
 release notes say when a recalibration is needed; usually it is not.
 [Installation, updates, uninstall](docs/installation.md)
+
+## CoreXZ (Voron Switchwire)
+
+**Experimental, tested on one Switchwire** (TMC2240, 128 microsteps, Klipper). CoreXZ
+support is only in the `corexz-support` branch of
+[this fork](https://github.com/johnnychang924/klipper-phase-correction-corexz), and its
+install, calibration and update steps differ from the quick start above.
+
+`PHASE_CORRECTION_VERIFY MOVES=1`, 10–193 mm/s, correction off → on:
+
+| Average motor vibration | Z 20.0 | Z 20.05 (a height not calibrated at) |
+|---|---|---|
+| X moves (X + Z motors) | 4.20 → 0.84 µm (−80 %) | 3.29 → 0.97 µm (−71 %) |
+| Y moves | 4.31 → 0.76 µm (−82 %) | 4.39 → 0.73 µm (−83 %) |
+
+The weakest point was X at 10 mm/s and Z 20.05 (−41 %). Not tested yet: a print
+comparison, heights far from Z 20, a warm printer.
+
+### Install
+
+```bash
+cd ~ && git clone -b corexz-support https://github.com/johnnychang924/klipper-phase-correction-corexz.git
+./klipper-phase-correction-corexz/install.sh --no-panel --no-moonraker
+```
+
+Add to `printer.cfg`, with the names of your own accelerometers:
+
+```ini
+[phase_correction]
+steppers: stepper_x, stepper_y, stepper_z
+accel_chip_stepper_x: adxl345 hotend
+accel_chip_stepper_z: adxl345 hotend
+accel_chip_stepper_y: adxl345 bed       # the Y motor moves the bed
+```
+
+With klipper_tmc_autotune also set `semin: 0` (CoolStep off) in `[autotune_tmc stepper_x]`,
+`[autotune_tmc stepper_y]` and `[autotune_tmc stepper_z]`. Then restart the Klipper
+service: `sudo systemctl restart klipper`.
+
+### Calibrate
+
+Clear the bed, secure the build plate and the cables, and stay at the printer: the
+toolhead and the bed move over almost their whole range at up to 220 mm/s.
+
+```gcode
+G28
+PHASE_CORRECTION_CALIBRATE JOINT=1 POSITIONS=2      ; ~30 min
+PHASE_CORRECTION_VERIFY MOVES=1 Z_HEIGHT=20         ; ~9 min
+PHASE_CORRECTION_VERIFY MOVES=1 Z_HEIGHT=20.05      ; ~9 min
+```
+
+* The result is saved and switched on by itself, no `SAVE_CONFIG`. After a restart it
+  becomes active with the first homing.
+* `JOINT=1` and `MOVES=1` are required: without them a CoreXZ is refused.
+* In the verification `motor vibration` should drop clearly at both heights. Good at one
+  and bad at the other means that the X and Z motors were not told apart correctly.
+
+Calibrate again after a change of:
+
+* **motor current, microsteps, driver or autotune settings:** the plugin notices a changed
+  driver setup, switches the correction off for that motor and says so;
+* **a motor:** this may go unnoticed.
+
+After work on the belts or the frame, verify first and recalibrate if the result got
+worse. Nothing needs to be repeated before a print.
+
+`PHASE_CORRECTION_STATUS` shows the state, `PHASE_CORRECTION_DISABLE` / `ENABLE` switch it
+off and on until the next restart, and `PHASE_CORRECTION_RESTORE` brings back the previous
+calibration.
+
+### Update
+
+Installed with `--no-moonraker`, the plugin is not in Mainsail's update list. While the
+printer is idle:
+
+```bash
+git -C ~/klipper-phase-correction-corexz pull --ff-only
+sudo systemctl restart klipper
+```
+
+[How the CoreXZ calibration works](docs/calibration.md#corexz-voron-switchwire)
 
 ## Web panel
 

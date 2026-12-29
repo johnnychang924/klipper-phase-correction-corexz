@@ -750,8 +750,9 @@ a printer is still to come. Please report your results (README, FAQ).
 
 #### CoreXZ (Voron Switchwire)
 
-**Experimental: first run on one Switchwire (TMC2240), so far verified at
-40 mm/s only: motor vibration −77 to −81 % in X moves at three heights.**
+**Experimental: tested on one Switchwire (TMC2240). Verified at 10–193 mm/s:
+motor vibration −80 % (Z 20.0) and −71 % (Z 20.05) in X moves, −82 / −83 %
+in Y moves.** Installation and updates: [README](../README.md#corexz-voron-switchwire).
 
 `stepper_x` (x+z) and `stepper_z` (x−z) both turn in an X move, at the same
 speed. What their errors have in common shakes the toolhead in X, the
